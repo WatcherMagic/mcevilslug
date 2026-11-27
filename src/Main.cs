@@ -40,6 +40,7 @@ namespace SlugTemplate
         private int _maxVoidSpawn = 15;
         private int _minVoidSpawn = 1;
         private float _maxAge = 400f;
+        private float _extraJumpHeightMult = 1.5f;
 
         public ConditionalWeakTable<Player, EvilSlugcatData> evilPupData = new ();
 
@@ -66,7 +67,7 @@ namespace SlugTemplate
             On.Player.ThrownSpear += EvilSpearThrow;
             On.Player.Update += EvilPlayerUpdates;
             //On.Player.Jump += LogSoundErrors;
-            On.Player.MovementUpdate += EvilClimb;
+            On.Player.Jump += EvilJump;
             // On.Player.UpdateBodyMode += TryClimbing;
             
             //THIS BREAKS CARRYING & ROUGH GRABBING
@@ -80,7 +81,6 @@ namespace SlugTemplate
             try
             {
                 IL.Player.Update += NoPopcorn;
-                IL.Player.UpdateBodyMode += BypassWallSlide;
                 
                 new Hook(
                     typeof(SaveState).GetProperty(nameof(SaveState.CanSeeVoidSpawn))!.GetGetMethod(), 
@@ -140,61 +140,7 @@ namespace SlugTemplate
             
             return orig(self);
         }
-
-        private void EvilClimb(On.Player.orig_MovementUpdate orig, Player self, bool eu)
-        {
-            orig(self, eu);
-
-            if (self.slugcatStats.name.value == MOD_ID && self.bodyMode == Player.BodyModeIndex.WallClimb)
-            {
-                // self.wallSlideCounter = 0;
-                
-                //skid to stop when grabbing wall while falling/stick to walls
-                // self.bodyChunks[0].vel.y = Mathf.Lerp(self.bodyChunks[0].vel.y, 0f, 0.1f);
-
-                // self.bodyChunks[0].vel.y = 0;
-                // self.bodyChunks[1].vel.y = 0;
-            }
-        }
         
-        private void TryClimbing(On.Player.orig_UpdateBodyMode orig, Player self)
-        {
-            orig(self);
-            
-            //Debug.Log("[evilslug] body mode: " + self.bodyMode);
-            
-            //enter climb state
-            if (self.slugcatStats.name.value == MOD_ID
-                    && self.bodyMode != Player.BodyModeIndex.WallClimb
-                    && self.State.alive
-                    && !self.Stunned
-                    && self.bodyMode != Player.BodyModeIndex.CorridorClimb
-                    && self.bodyMode != Player.BodyModeIndex.Swimming
-                    && self.input[0].y > 0
-                //jump onto wall from ground
-                && (self.bodyChunks[0].ContactPoint.x != 0
-                        && self.input[0].jmp
-                    //grab wall midair
-                    || (self.bodyChunks[0].ContactPoint.x != 0
-                        || self.bodyChunks[1].ContactPoint.x != 0)
-                        && self.bodyChunks[0].contactPoint.y == 0)
-                        && self.bodyChunks[1].ContactPoint.y == 0)
-            {
-                self.bodyMode = Player.BodyModeIndex.WallClimb;
-            }
-            
-            //exit climbing mode (already handled by game)
-            // if (self.input[0].jmp || (self.bodyChunks[0].contactPoint.x == 0 //suspended in air
-            //                           && self.bodyChunks[1].contactPoint.x == 0
-            //                           && self.bodyChunks[1].contactPoint.y == 0)
-            //                       //on ground
-            //                       || self.bodyChunks[0].contactPoint.y < 0)
-            // {
-            //     self.bodyMode = Player.BodyModeIndex.Default;
-            //     return;
-            // }
-        }
-
         private void LogSoundErrors(On.Player.orig_Jump orig, Player self)
         {
             orig(self);
@@ -378,66 +324,6 @@ namespace SlugTemplate
                 Logger.LogError(e);
             }
         }
-        
-        private void BypassWallSlide(ILContext il)
-        {
-            try
-            {
-                var c = new ILCursor(il);
-
-                // readability qol
-                var inputGetter = typeof(Player).GetMethod("get_input");
-                var inputX = typeof(Player.InputPackage).GetField(nameof(Player.InputPackage.x));
-                var isTileSolid = typeof(PhysicalObject).GetMethod(nameof(PhysicalObject.IsTileSolid));
-
-                ILLabel skipWallSlide = null;
-                
-                c.GotoNext(MoveType.After,
-                    // if (input[0].x == 0) branch
-                    x => x.MatchLdarg(0),
-                    x => x.MatchCall(inputGetter),
-                    x => x.MatchLdcI4(0),
-                    x => x.MatchLdelema(typeof(Player.InputPackage)),
-                    x => x.MatchLdfld(inputX),
-                    x => x.MatchBrfalse(out skipWallSlide),
-
-                    // IsTileSolid(input[0].x, 0)
-                    x => x.MatchLdarg(0),
-                    x => x.MatchLdcI4(0),
-                    x => x.MatchLdarg(0),
-                    x => x.MatchCall(inputGetter),
-                    x => x.MatchLdcI4(0),
-                    x => x.MatchLdelema(typeof(Player.InputPackage)),
-                    x => x.MatchLdfld(inputX),
-                    x => x.MatchLdcI4(0),
-                    x => x.MatchCall(isTileSolid),
-                    x => x.MatchBrfalse(out _),
-
-                    // IsTileSolid(input[0].x, 0) with leading ldc.i4.1
-                    x => x.MatchLdarg(0),
-                    x => x.MatchLdcI4(1),
-                    x => x.MatchLdarg(0),
-                    x => x.MatchCall(inputGetter),
-                    x => x.MatchLdcI4(0),
-                    x => x.MatchLdelema(typeof(Player.InputPackage)),
-                    x => x.MatchLdfld(inputX),
-                    x => x.MatchLdcI4(0),
-                    x => x.MatchCall(isTileSolid),
-                    x => x.MatchBrfalse(out _));
-                c.MoveAfterLabels();
-                c.Emit(OpCodes.Ldarg_0);
-                c.EmitDelegate<Func<Player, bool>>(self => {
-                    bool isTarget = self.slugcatStats.name.value == MOD_ID;
-                    Logger.LogInfo($"Wall-slide hook: {self.slugcatStats.name.value}, target={isTarget}");
-                    return isTarget;
-                });
-                c.Emit(OpCodes.Brtrue, skipWallSlide);
-            }
-            catch (Exception e)
-            {
-                Logger.LogError(e);
-            }
-        }
 
         private void EvilPlayerUpdates(On.Player.orig_Update orig, Player self, bool eu)
         {
@@ -453,6 +339,13 @@ namespace SlugTemplate
             {
                 SniffUpdate(self);
             }
+        }
+        
+        private void EvilJump(On.Player.orig_Jump orig, Player self)
+        {
+            orig(self);
+
+            self.jumpBoost *= _extraJumpHeightMult;
         }
 
         private void UpdateRoughGrabState(Player self)
