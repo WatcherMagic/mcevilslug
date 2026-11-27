@@ -40,7 +40,7 @@ namespace SlugTemplate
         private int _maxVoidSpawn = 15;
         private int _minVoidSpawn = 1;
         private float _maxAge = 400f;
-        private float _extraJumpHeightMult = 1.5f;
+        private float _extraJumpHeightMult = 1.25f;
 
         public ConditionalWeakTable<Player, EvilSlugcatData> evilPupData = new ();
 
@@ -64,6 +64,7 @@ namespace SlugTemplate
             On.Player.ObjectEaten += AddFood;
             //On.Player.Grabbed += EvilDangerGrasp;
             On.Player.GrabUpdate += EvilGrabUpdate;
+            // On.Player.CanIPutDeadSlugOnBack += DeadSlugEatOrOnBack;
             On.Player.ThrownSpear += EvilSpearThrow;
             On.Player.Update += EvilPlayerUpdates;
             //On.Player.Jump += LogSoundErrors;
@@ -84,13 +85,16 @@ namespace SlugTemplate
                 
                 new Hook(
                     typeof(SaveState).GetProperty(nameof(SaveState.CanSeeVoidSpawn))!.GetGetMethod(), 
-                    typeof(Main).GetMethod(nameof(Main.CanSeeVoidSpawnHook)));
+                    typeof(Main).GetMethod(nameof(CanSeeVoidSpawnHook)));
+                // new Hook(typeof(Player).GetProperty(nameof(Player.CanPutSlugToBack))!.GetGetMethod(),
+                //     typeof(Main).GetMethod(nameof(EvilPutSlugToBack)));
             }
             catch (Exception e)
             {
                 Logger.LogError(e);
             }
         }
+        
 
         public static bool CanSeeVoidSpawnHook(Func<SaveState, bool> orig, SaveState self)
         {
@@ -100,7 +104,6 @@ namespace SlugTemplate
             }
             return orig(self);
         }
-
 
         private void CheckIfPupPassedThroughRoom(On.Player.orig_SpitOutOfShortCut orig, Player self, IntVector2 pos, Room newRoom, bool spitOutAllSticks)
         {
@@ -213,6 +216,8 @@ namespace SlugTemplate
         private void EvilGrabUpdate(On.Player.orig_GrabUpdate orig, Player self, bool eu)
         {
             EvilSlugcatData evilslug = evilPupData.GetOrCreateValue(self);
+            EvilSlugcatData debugPupdata = null;
+            Player pup = null;
             
             if (self.input[0].pckp && self.grasps[0] != null &&
             self.slugcatStats.name.value == MOD_ID
@@ -220,31 +225,57 @@ namespace SlugTemplate
             && !crit.dead
             && crit is Player slugcat)
             {
+                // Logger.LogInfo(
+                //     $"Before maul grab: grasp0={self.grasps[0]?.grabbed}, " +
+                //     $"target={slugcat}, grabbedBy={slugcat.grabbedBy?.Count}");
+                // Debug.Log($"Before maul grab: grasp0={self.grasps[0]?.grabbed}, " +
+                //           $"target={slugcat}, grabbedBy={slugcat.grabbedBy?.Count}");
+                
                 evilslug.FramesPickupHeld += 1;
                 EvilSlugcatData pupData = evilPupData.GetOrCreateValue(slugcat);
+                debugPupdata = pupData;
+                pup = slugcat;
                 
                 if (self.input[1].AnyDirectionalInput && !self.input[0].AnyDirectionalInput)
                 {
                     evilslug.FramesSlugToBackInput = 0;
                 }
-                if (self.input[0].AnyDirectionalInput)
-                {
-                    evilslug.FramesSlugToBackInput += 1;
-                    if (evilslug.FramesSlugToBackInput >= SLUG_TO_BACK_COUNTER)
-                    {
-                        Logger.LogInfo("Placing pup on back");
-                        pupData.BeingRoughGrabbed = false;
-                        
-                        self.slugOnBack.SlugToBack(slugcat);
-                        evilslug.FramesSlugToBackInput = 0;
-                        evilslug.FramesPickupHeld = 0;
-                    }
-                }
+                // if (self.input[0].AnyDirectionalInput)
+                // {
+                //     evilslug.FramesSlugToBackInput += 1;
+                //     if (evilslug.FramesSlugToBackInput >= SLUG_TO_BACK_COUNTER)
+                //     {
+                //         Logger.LogInfo("Placing pup on back");
+                //         pupData.BeingRoughGrabbed = false;
+                //         
+                //         self.slugOnBack.SlugToBack(slugcat);
+                //         evilslug.FramesSlugToBackInput = 0;
+                //         evilslug.FramesPickupHeld = 0;
+                //     }
+                // }
                 else if (evilslug.FramesPickupHeld >= ROUGH_GRAB_AND_MAUL_COUNTER && !pupData.BeingRoughGrabbed)
                 {
                     pupData.BeingRoughGrabbed = true;
                     //slugcat.standing = false;
+                    // Logger.LogInfo(
+                    //     $"Before vanilla GrabUpdate: " +
+                    //     $"grasp0={self.grasps[0]?.grabbed}, " +
+                    //     $"grasp1={self.grasps[1]?.grabbed}, " +
+                    //     $"maulTimer={self.maulTimer}, " +
+                    //     $"pckp={self.input[0].pckp}");
+                    // Debug.Log(
+                    //     $"Before vanilla GrabUpdate: " +
+                    //     $"grasp0={self.grasps[0]?.grabbed}, " +
+                    //     $"grasp1={self.grasps[1]?.grabbed}, " +
+                    //     $"maulTimer={self.maulTimer}, " +
+                    //     $"pckp={self.input[0].pckp}");
                     self.Grab(slugcat, 0, PUP_CHUNK_GRAB, Creature.Grasp.Shareability.CanNotShare, 0.5f, true, true);
+                    // Logger.LogInfo(
+                    //     $"After maul grab: grasp0={self.grasps[0]?.grabbed}, " +
+                    //     $"targetGrabbedBy={slugcat.grabbedBy?.Count}");
+                    // Debug.Log(
+                    //     $"After maul grab: grasp0={self.grasps[0]?.grabbed}, " +
+                    //     $"targetGrabbedBy={slugcat.grabbedBy?.Count}");
                     
                     evilslug.FramesPickupHeld = 0;
                 }
@@ -260,8 +291,36 @@ namespace SlugTemplate
                 evilslug.FramesPickupHeld = 0;
             }
             
+            Logger.LogInfo(
+                $"BEFORE vanilla: " +
+                $"grasp0={(self.grasps[0]?.grabbed?.ToString() ?? "NULL")}, " +
+                $"maulTimer={self.maulTimer}, " +
+                $"pckp={self.input[0].pckp}");
+
             orig(self, eu);
+
+            Logger.LogInfo(
+                $"AFTER vanilla: " +
+                $"grasp0={(self.grasps[0]?.grabbed?.ToString() ?? "NULL")}, " +
+                $"maulTimer={self.maulTimer}, " +
+                $"targetGrabbedBy={pup?.grabbedBy.Count}, " +
+                $"BeingRoughGrabbed={debugPupdata?.BeingRoughGrabbed}");
         }
+        
+        // private static bool EvilPutSlugToBack(Func<Player, bool> orig, Player self)
+        // {
+        //     if (self.slugcatStats.name.value == MOD_ID)
+        //     {
+        //         
+        //     }
+        //     
+        //     return orig(self);
+        // }
+        //
+        // private bool DeadSlugEatOrOnBack(On.Player.orig_CanIPutDeadSlugOnBack orig, Player self, Player pickUpCandidate)
+        // {
+        //     throw new NotImplementedException();
+        // }
 
         private void EvilSpearThrow(On.Player.orig_ThrownSpear orig, Player self, Spear spear)
         {
